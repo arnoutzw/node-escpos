@@ -1,12 +1,12 @@
 import {
   LINEAR_BARCODE_TYPES,
-  calculateReceiptTotals,
   cloneReceiptDocument,
   createBlock,
   createDefaultReceiptDocument,
   createReceiptItem,
   validateReceiptDocument
 } from './receipt-schema.js';
+import { renderThermalPreviewHtml } from './thermal-preview.js';
 
 const state = {
   receipt: createDefaultReceiptDocument(),
@@ -203,53 +203,7 @@ function renderBlockList() {
 }
 
 function renderPreview() {
-  elements.preview.innerHTML = state.receipt.blocks.map((block) => {
-    const selected = block.id === state.selectedBlockId ? ' is-selected' : '';
-    return `<section class="preview-block${selected}" data-block-id="${escapeHtml(block.id)}">${renderPreviewBlock(block)}</section>`;
-  }).join('');
-}
-
-function renderPreviewBlock(block) {
-  switch (block.type) {
-    case 'text':
-      return `<div class="receipt-text" style="text-align:${block.align || 'left'};font-weight:${block.bold ? 800 : 400};font-size:${12 * Number(block.width || 1)}px;line-height:${1.25 * Number(block.height || 1)}">${escapeHtml(block.text || '')}</div>`;
-    case 'itemization':
-      return renderItemizationPreview(block);
-    case 'divider':
-      return `<div class="receipt-divider">${escapeHtml(String(block.character || '-').repeat(42))}</div>`;
-    case 'barcode':
-      return `<div class="barcode-preview">${createBarcodeSvg(block.value || '')}<span class="code-label">${escapeHtml(block.barcodeType)} ${escapeHtml(block.value || '')}</span></div>`;
-    case 'qr':
-      return `<div class="qr-preview">${createQrSvg(block.value || '')}<span class="code-label">${escapeHtml(block.value || '')}</span></div>`;
-    case 'spacer':
-      return `<div style="height:${Math.max(1, Number(block.lines) || 1) * 14}px"></div>`;
-    default:
-      return '';
-  }
-}
-
-function renderItemizationPreview(block) {
-  const totals = calculateReceiptTotals(block.items, block.taxRate);
-  const rows = block.items.map((item) => `
-    <tr>
-      <td>${escapeHtml(item.label)}</td>
-      <td>${formatQuantity(item.quantity)}</td>
-      <td>${formatMoney(Number(item.quantity) * Number(item.unitPrice))}</td>
-    </tr>
-  `).join('');
-  const tax = block.showTax === false ? '' : `<div><span>Tax ${Math.round(Number(block.taxRate || 0) * 100)}%</span><strong>${formatMoney(totals.tax)}</strong></div>`;
-
-  return `
-    <table class="receipt-items">
-      <thead><tr><th>Item</th><th>Qty</th><th>Total</th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table>
-    <div class="receipt-totals">
-      <div><span>Subtotal</span><strong>${formatMoney(totals.subtotal)}</strong></div>
-      ${tax}
-      <div class="total"><span>Total</span><strong>${formatMoney(totals.total)}</strong></div>
-    </div>
-  `;
+  elements.preview.innerHTML = renderThermalPreviewHtml(state.receipt, state.selectedBlockId);
 }
 
 function renderInspector() {
@@ -341,65 +295,6 @@ function blockLabel(block) {
   if (block.type === 'divider') return 'Divider';
   if (block.type === 'spacer') return `${block.lines} line space`;
   return block.type;
-}
-
-function createBarcodeSvg(value) {
-  const bars = hashPattern(value || 'barcode', 36);
-  let x = 0;
-  const rects = bars.map((bar, index) => {
-    const width = bar ? 1 + (index % 3) : 1;
-    const fill = bar ? '#111' : 'transparent';
-    const rect = `<rect x="${x}" y="0" width="${width}" height="48" fill="${fill}"></rect>`;
-    x += width;
-    return rect;
-  }).join('');
-  return `<svg viewBox="0 0 ${x} 48" role="img" aria-label="Barcode preview">${rects}</svg>`;
-}
-
-function createQrSvg(value) {
-  const cells = hashPattern(value || 'qr', 441);
-  const rects = cells.map((filled, index) => {
-    if (!filled && !isFinderCell(index)) return '';
-    const x = index % 21;
-    const y = Math.floor(index / 21);
-    return `<rect x="${x}" y="${y}" width="1" height="1" fill="#111"></rect>`;
-  }).join('');
-  return `<svg viewBox="0 0 21 21" role="img" aria-label="QR preview">${rects}</svg>`;
-}
-
-function hashPattern(value, count) {
-  let seed = 2166136261;
-  for (const char of value) {
-    seed ^= char.charCodeAt(0);
-    seed = Math.imul(seed, 16777619);
-  }
-  return Array.from({ length: count }, (_, index) => {
-    seed ^= index + 0x9e3779b9;
-    seed = Math.imul(seed, 16777619);
-    return (seed >>> 28) % 2 === 0;
-  });
-}
-
-function isFinderCell(index) {
-  const x = index % 21;
-  const y = Math.floor(index / 21);
-  return finderAt(x, y, 0, 0) || finderAt(x, y, 14, 0) || finderAt(x, y, 0, 14);
-}
-
-function finderAt(x, y, originX, originY) {
-  const localX = x - originX;
-  const localY = y - originY;
-  if (localX < 0 || localY < 0 || localX > 6 || localY > 6) return false;
-  return localX === 0 || localY === 0 || localX === 6 || localY === 6 || (localX >= 2 && localX <= 4 && localY >= 2 && localY <= 4);
-}
-
-function formatQuantity(value) {
-  const number = Number(value) || 0;
-  return Number.isInteger(number) ? String(number) : number.toFixed(2);
-}
-
-function formatMoney(value) {
-  return (Math.round((Number(value) + Number.EPSILON) * 100) / 100).toFixed(2);
 }
 
 function escapeHtml(value) {

@@ -327,107 +327,129 @@ textarea {
 }
 
 .receipt-paper {
+  --printable-dots: 576;
+  --printable-width: 72mm;
+  --dot-size: calc(var(--printable-width) / var(--printable-dots));
+  --font-a-width: calc(var(--printable-width) / 42);
+  --font-a-size: calc(var(--font-a-width) * 1.66);
+  --font-a-line: calc(var(--dot-size) * 30);
   width: var(--receipt-width);
   min-height: 160mm;
-  padding: 5mm 4mm 12mm;
-  background: var(--paper);
+  padding: 4mm 4mm 12mm;
+  background:
+    linear-gradient(90deg, rgba(17, 17, 17, 0.018) 1px, transparent 1px),
+    linear-gradient(0deg, rgba(17, 17, 17, 0.014) 1px, transparent 1px),
+    var(--paper);
+  background-size: var(--dot-size) var(--dot-size);
   color: #111;
   box-shadow: 0 16px 36px rgba(32, 32, 29, 0.22);
   transform: scale(var(--preview-scale, 1));
   transform-origin: top center;
   font-family: "Courier New", monospace;
-  font-size: 12px;
-  line-height: 1.28;
+  image-rendering: pixelated;
 }
 
 .preview-block {
   position: relative;
-  margin: 2px 0;
-  padding: 2px;
-  border: 1px solid transparent;
-  border-radius: 4px;
+  margin: 0;
+  padding: 0;
+  outline: 1px solid transparent;
+  outline-offset: 1px;
   cursor: pointer;
 }
 
 .preview-block:hover,
 .preview-block.is-selected {
-  border-color: var(--accent);
+  outline-color: var(--accent);
   background: rgba(15, 118, 110, 0.08);
 }
 
-.receipt-text {
-  white-space: pre-wrap;
+.thermal-block {
+  width: var(--printable-width);
 }
 
-.receipt-divider {
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.receipt-items {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
-}
-
-.receipt-items th,
-.receipt-items td {
-  padding: 1px 0;
-  text-align: left;
-  vertical-align: top;
-}
-
-.receipt-items th:nth-child(2),
-.receipt-items td:nth-child(2) {
-  width: 30px;
-  text-align: right;
-}
-
-.receipt-items th:nth-child(3),
-.receipt-items td:nth-child(3) {
-  width: 68px;
-  text-align: right;
-}
-
-.receipt-totals {
-  display: grid;
-  gap: 1px;
-  margin-top: 3px;
-  border-top: 1px dashed #111;
-  padding-top: 3px;
-}
-
-.receipt-totals div {
+.thermal-line {
   display: flex;
-  justify-content: space-between;
+  align-items: flex-start;
+  width: var(--printable-width);
+  min-height: calc(var(--font-a-line) * var(--height-multiplier));
+  margin: 0;
+  color: #080808;
+  font-family: "Courier New", monospace;
+  font-size: var(--font-a-size);
+  font-weight: 400;
+  line-height: var(--font-a-line);
+  white-space: pre;
 }
 
-.receipt-totals .total {
-  font-weight: 800;
+.thermal-line.is-bold {
+  font-weight: 900;
 }
 
-.barcode-preview,
-.qr-preview {
+.thermal-line-raster,
+.thermal-hri-raster {
+  display: block;
+  height: calc(var(--font-a-line) * var(--height-multiplier));
+  fill: #050505;
+  image-rendering: pixelated;
+  overflow: visible;
+}
+
+.thermal-line-raster {
+  width: var(--printable-width);
+}
+
+.thermal-hri-raster {
+  width: calc(var(--dot-size) * var(--raster-width-dots));
+}
+
+.thermal-spacer {
+  width: var(--printable-width);
+  height: calc(var(--font-a-line) * var(--spacer-lines));
+}
+
+.thermal-barcode,
+.thermal-qr {
   display: grid;
+  width: var(--printable-width);
+  gap: calc(var(--dot-size) * 5);
+  margin: calc(var(--font-a-line) * 0.45) 0;
+}
+
+.thermal-barcode[data-align="center"],
+.thermal-qr[data-align="center"] {
   justify-items: center;
-  gap: 4px;
-  margin: 6px 0;
-}
-
-.barcode-preview svg {
-  width: 62mm;
-  height: 19mm;
-}
-
-.qr-preview svg {
-  width: 30mm;
-  height: 30mm;
-}
-
-.code-label {
-  font-size: 10px;
-  letter-spacing: 0;
   text-align: center;
+}
+
+.thermal-barcode[data-align="right"],
+.thermal-qr[data-align="right"] {
+  justify-items: end;
+  text-align: right;
+}
+
+.thermal-barcode-svg,
+.thermal-qr-svg {
+  display: block;
+  fill: #050505;
+  overflow: visible;
+  image-rendering: pixelated;
+}
+
+.thermal-barcode-svg {
+  width: calc(var(--dot-size) * var(--barcode-width-dots));
+  height: calc(var(--dot-size) * var(--barcode-height-dots));
+  max-width: var(--printable-width);
+}
+
+.thermal-qr-svg {
+  width: calc(var(--dot-size) * var(--qr-size-dots));
+  height: calc(var(--dot-size) * var(--qr-size-dots));
+}
+
+.thermal-hri {
+  max-width: var(--printable-width);
+  overflow: hidden;
 }
 
 .selected-type {
