@@ -15,6 +15,7 @@ Packages Available:
 + [escpos Network Adapter](packages/network/README.md)
 + [escpos Bluetooth Adapter](packages/bluetooth/README.md)
 + [escpos SerialPort Adapter](packages/serialport/README.md)
++ [ESC/POS Receipt Studio](packages/studio/README.md)
 
 ## Example
 
@@ -116,4 +117,3 @@ THE SOFTWARE.
 ---
 
 [contributors-href]: https://github.com/song940/node-escpos/graphs/contributors
-

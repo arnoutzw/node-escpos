@@ -1,6 +1,12 @@
 {
   "name": "root",
   "private": true,
+  "scripts": {
+    "studio": "npm start --prefix packages/studio",
+    "studio:test": "npm test --prefix packages/studio",
+    "studio:mcp": "npm run mcp-server --prefix packages/studio",
+    "studio:build:mac": "npm run build:mac --prefix packages/studio"
+  },
   "devDependencies": {
     "lerna": "^3.20.2"
   }

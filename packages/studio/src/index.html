@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Receipt Studio</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand-block">
+          <p class="eyebrow">ESC/POS</p>
+          <h1>Receipt Studio</h1>
+        </div>
+        <div class="printer-strip" aria-label="Printer target">
+          <label>
+            <span>IP</span>
+            <input id="printer-host" type="text" value="192.168.2.100" autocomplete="off">
+          </label>
+          <label>
+            <span>Port</span>
+            <input id="printer-port" type="number" value="9100" min="1" max="65535">
+          </label>
+          <button id="print-button" class="primary-command" type="button">Print</button>
+          <output id="print-status" class="print-status" aria-live="polite">Ready</output>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside class="tool-rail" aria-label="Receipt blocks">
+          <div class="tool-section">
+            <h2>Add</h2>
+            <div class="tool-grid">
+              <button type="button" data-add-block="text">Text</button>
+              <button type="button" data-add-block="itemization">Items</button>
+              <button type="button" data-add-block="divider">Rule</button>
+              <button type="button" data-add-block="barcode">Barcode</button>
+              <button type="button" data-add-block="qr">QR</button>
+              <button type="button" data-add-block="spacer">Space</button>
+            </div>
+          </div>
+          <div class="tool-section block-list-section">
+            <div class="section-heading">
+              <h2>Blocks</h2>
+              <button id="delete-block" class="ghost-command" type="button">Delete</button>
+            </div>
+            <ol id="block-list" class="block-list"></ol>
+          </div>
+        </aside>
+
+        <section class="preview-column" aria-label="Receipt preview">
+          <div class="preview-toolbar">
+            <div>
+              <span class="toolbar-label">Paper</span>
+              <strong>80mm POS roll</strong>
+            </div>
+            <label>
+              <span>Scale</span>
+              <input id="preview-scale" type="range" min="0.75" max="1.35" value="1" step="0.05">
+            </label>
+          </div>
+          <div class="receipt-stage">
+            <article id="receipt-preview" class="receipt-paper" aria-label="Receipt preview"></article>
+          </div>
+        </section>
+
+        <aside class="inspector" aria-label="Selected block settings">
+          <div class="section-heading">
+            <h2>Inspector</h2>
+            <span id="selected-type" class="selected-type">Text</span>
+          </div>
+          <form id="inspector-form" class="inspector-form"></form>
+        </aside>
+      </main>
+    </div>
+
+    <script type="module" src="./renderer.js"></script>
+  </body>
+</html>
