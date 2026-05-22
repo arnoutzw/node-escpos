@@ -1,5 +1,7 @@
 import {
   calculateReceiptTotals,
+  getDutchBtwCategory,
+  hasDutchBtwItems,
   normalizeBarcodeType,
   validateReceiptDocument
 } from './receipt-schema.js';
@@ -103,30 +105,53 @@ function appendTextBlock(bytes, block, receipt) {
 
 function appendItemizationBlock(bytes, block, receipt) {
   const columns = receipt.paper?.printableColumns || 42;
-  const itemNameWidth = Math.max(16, columns - 17);
+  const useDutchBtw = hasDutchBtwItems(block.items);
+  const itemNameWidth = useDutchBtw ? Math.max(12, columns - 22) : Math.max(16, columns - 17);
   const totals = calculateReceiptTotals(block.items, block.taxRate);
 
   setAlignment(bytes, 'left');
   resetText(bytes);
-  pushTextLine(bytes, `${padRight('Item', itemNameWidth)} ${padLeft('Qty', 4)} ${padLeft('Total', 10)}`);
+  pushTextLine(bytes, itemHeaderLine(itemNameWidth, useDutchBtw));
   pushTextLine(bytes, '-'.repeat(columns));
 
   for (const item of block.items) {
     const label = truncate(String(item.label || ''), itemNameWidth);
     const quantity = formatQuantity(item.quantity);
     const amount = formatMoney((Number(item.quantity) || 0) * (Number(item.unitPrice) || 0));
-    pushTextLine(bytes, `${padRight(label, itemNameWidth)} ${padLeft(quantity, 4)} ${padLeft(amount, 10)}`);
+    const taxCategory = getDutchBtwCategory(item.taxCategory, block.taxRate);
+    pushTextLine(bytes, itemLineText(label, taxCategory.shortLabel, quantity, amount, itemNameWidth, useDutchBtw));
   }
 
   pushTextLine(bytes, '-'.repeat(columns));
   pushTextLine(bytes, `${padRight('Subtotal', columns - 11)} ${padLeft(formatMoney(totals.subtotal), 10)}`);
   if (block.showTax !== false) {
-    const taxLabel = `Tax ${Math.round((Number(block.taxRate) || 0) * 100)}%`;
-    pushTextLine(bytes, `${padRight(taxLabel, columns - 11)} ${padLeft(formatMoney(totals.tax), 10)}`);
+    if (totals.taxBreakdown) {
+      for (const entry of totals.taxBreakdown) {
+        pushTextLine(bytes, `${padRight(btwTotalLabel(entry), columns - 11)} ${padLeft(formatMoney(entry.tax), 10)}`);
+      }
+    } else {
+      const taxLabel = `Tax ${Math.round((Number(block.taxRate) || 0) * 100)}%`;
+      pushTextLine(bytes, `${padRight(taxLabel, columns - 11)} ${padLeft(formatMoney(totals.tax), 10)}`);
+    }
   }
   setBold(bytes, true);
   pushTextLine(bytes, `${padRight('Total', columns - 11)} ${padLeft(formatMoney(totals.total), 10)}`);
   setBold(bytes, false);
+}
+
+function itemHeaderLine(itemNameWidth, useDutchBtw) {
+  if (useDutchBtw) return `${padRight('Item', itemNameWidth)} ${padRight('BTW', 5)} ${padLeft('Qty', 4)} ${padLeft('Total', 10)}`;
+  return `${padRight('Item', itemNameWidth)} ${padLeft('Qty', 4)} ${padLeft('Total', 10)}`;
+}
+
+function itemLineText(label, taxLabel, quantity, amount, itemNameWidth, useDutchBtw) {
+  if (useDutchBtw) return `${padRight(label, itemNameWidth)} ${padRight(taxLabel, 5)} ${padLeft(quantity, 4)} ${padLeft(amount, 10)}`;
+  return `${padRight(label, itemNameWidth)} ${padLeft(quantity, 4)} ${padLeft(amount, 10)}`;
+}
+
+function btwTotalLabel(entry) {
+  const percent = `${Math.round(entry.rate * 100)}%`;
+  return entry.label.includes(percent) ? entry.label : `${entry.label} ${percent}`;
 }
 
 function appendDivider(bytes, block, receipt) {

@@ -1,6 +1,9 @@
 import {
   DEFAULT_PAPER,
+  DUTCH_BTW_CATEGORIES,
   calculateReceiptTotals,
+  getDutchBtwCategory,
+  hasDutchBtwItems,
   normalizeBarcodeType
 } from './receipt-schema.js';
 
@@ -499,7 +502,11 @@ function buildBlockModel(block, paper) {
         id: block.id,
         sourceType: 'text',
         type: 'text',
-        lines: layoutTextBlock(block, paper)
+        lines: layoutTextBlock(block, paper, {
+          field: 'text',
+          label: 'Text',
+          multiline: true
+        })
       };
     case 'itemization':
       return {
@@ -514,7 +521,12 @@ function buildBlockModel(block, paper) {
         sourceType: 'divider',
         type: 'text',
         lines: [lineModel(String(block.character || '-').slice(0, 1).repeat(paper.printableColumns || DEFAULT_PAPER.printableColumns), {
-          printableColumns: paper.printableColumns || DEFAULT_PAPER.printableColumns
+          printableColumns: paper.printableColumns || DEFAULT_PAPER.printableColumns,
+          editTarget: {
+            field: 'character',
+            label: 'Divider character',
+            maxLength: 1
+          }
         })]
       };
     case 'barcode':
@@ -561,7 +573,12 @@ function layoutTextBlock(block, paper) {
         underline: Boolean(block.underline),
         widthMultiplier,
         heightMultiplier,
-        printableColumns
+        printableColumns,
+        editTarget: {
+          field: 'text',
+          label: 'Text',
+          multiline: true
+        }
       }));
     }
   }
@@ -571,10 +588,11 @@ function layoutTextBlock(block, paper) {
 
 function layoutItemizationBlock(block, paper) {
   const columns = paper.printableColumns || DEFAULT_PAPER.printableColumns;
-  const itemNameWidth = Math.max(16, columns - 17);
+  const useDutchBtw = hasDutchBtwItems(block.items);
+  const itemNameWidth = useDutchBtw ? Math.max(12, columns - 22) : Math.max(16, columns - 17);
   const totals = calculateReceiptTotals(block.items, block.taxRate);
   const lines = [
-    lineModel(`${padRight('Item', itemNameWidth)} ${padLeft('Qty', 4)} ${padLeft('Total', 10)}`, { printableColumns: columns }),
+    lineModel(itemHeaderLine(itemNameWidth, useDutchBtw), { printableColumns: columns }),
     lineModel('-'.repeat(columns), { printableColumns: columns })
   ];
 
@@ -582,20 +600,108 @@ function layoutItemizationBlock(block, paper) {
     const label = truncate(String(item.label || ''), itemNameWidth);
     const quantity = formatQuantity(item.quantity);
     const amount = formatMoney((Number(item.quantity) || 0) * (Number(item.unitPrice) || 0));
-    lines.push(lineModel(`${padRight(label, itemNameWidth)} ${padLeft(quantity, 4)} ${padLeft(amount, 10)}`, { printableColumns: columns }));
+    const taxCategory = getDutchBtwCategory(item.taxCategory, block.taxRate);
+    lines.push(lineModel(itemLineText(label, taxCategory.shortLabel, quantity, amount, itemNameWidth, useDutchBtw), {
+      printableColumns: columns,
+      editZones: itemEditZones(item, itemNameWidth, useDutchBtw)
+    }));
   }
 
   lines.push(lineModel('-'.repeat(columns), { printableColumns: columns }));
   lines.push(lineModel(`${padRight('Subtotal', columns - 11)} ${padLeft(formatMoney(totals.subtotal), 10)}`, { printableColumns: columns }));
   if (block.showTax !== false) {
-    const taxLabel = `Tax ${Math.round((Number(block.taxRate) || 0) * 100)}%`;
-    lines.push(lineModel(`${padRight(taxLabel, columns - 11)} ${padLeft(formatMoney(totals.tax), 10)}`, { printableColumns: columns }));
+    if (totals.taxBreakdown) {
+      for (const entry of totals.taxBreakdown) {
+        lines.push(lineModel(`${padRight(btwTotalLabel(entry), columns - 11)} ${padLeft(formatMoney(entry.tax), 10)}`, { printableColumns: columns }));
+      }
+    } else {
+      const taxLabel = `Tax ${Math.round((Number(block.taxRate) || 0) * 100)}%`;
+      lines.push(lineModel(`${padRight(taxLabel, columns - 11)} ${padLeft(formatMoney(totals.tax), 10)}`, {
+        printableColumns: columns,
+        editTarget: {
+          field: 'taxRate',
+          label: 'Tax percent',
+          inputType: 'number',
+          min: 0,
+          max: 99,
+          step: 0.1
+        }
+      }));
+    }
   }
   lines.push(lineModel(`${padRight('Total', columns - 11)} ${padLeft(formatMoney(totals.total), 10)}`, {
     printableColumns: columns,
     bold: true
   }));
   return lines;
+}
+
+function itemHeaderLine(itemNameWidth, useDutchBtw) {
+  if (useDutchBtw) return `${padRight('Item', itemNameWidth)} ${padRight('BTW', 5)} ${padLeft('Qty', 4)} ${padLeft('Total', 10)}`;
+  return `${padRight('Item', itemNameWidth)} ${padLeft('Qty', 4)} ${padLeft('Total', 10)}`;
+}
+
+function itemLineText(label, taxLabel, quantity, amount, itemNameWidth, useDutchBtw) {
+  if (useDutchBtw) return `${padRight(label, itemNameWidth)} ${padRight(taxLabel, 5)} ${padLeft(quantity, 4)} ${padLeft(amount, 10)}`;
+  return `${padRight(label, itemNameWidth)} ${padLeft(quantity, 4)} ${padLeft(amount, 10)}`;
+}
+
+function itemEditZones(item, itemNameWidth, useDutchBtw) {
+  const zones = [
+    {
+      kind: 'item-label',
+      field: 'label',
+      itemId: item.id,
+      label: 'Item label',
+      leftColumns: 0,
+      widthColumns: itemNameWidth
+    }
+  ];
+
+  if (useDutchBtw) {
+    zones.push({
+      kind: 'item-taxCategory',
+      field: 'taxCategory',
+      itemId: item.id,
+      label: 'BTW category',
+      inputType: 'select',
+      options: DUTCH_BTW_CATEGORIES,
+      leftColumns: itemNameWidth + 1,
+      widthColumns: 5
+    });
+  }
+
+  zones.push(
+    {
+      kind: 'item-quantity',
+      field: 'quantity',
+      itemId: item.id,
+      label: 'Quantity',
+      inputType: 'number',
+      min: 0.01,
+      step: 0.01,
+      leftColumns: useDutchBtw ? itemNameWidth + 7 : itemNameWidth + 1,
+      widthColumns: 4
+    },
+    {
+      kind: 'item-unitPrice',
+      field: 'unitPrice',
+      itemId: item.id,
+      label: 'Unit price',
+      inputType: 'number',
+      min: 0,
+      step: 0.01,
+      leftColumns: useDutchBtw ? itemNameWidth + 12 : itemNameWidth + 6,
+      widthColumns: 10
+    }
+  );
+
+  return zones;
+}
+
+function btwTotalLabel(entry) {
+  const percent = `${Math.round(entry.rate * 100)}%`;
+  return entry.label.includes(percent) ? entry.label : `${entry.label} ${percent}`;
 }
 
 function lineModel(text, options = {}) {
@@ -606,7 +712,9 @@ function lineModel(text, options = {}) {
     underline: Boolean(options.underline),
     widthMultiplier: options.widthMultiplier || 1,
     heightMultiplier: options.heightMultiplier || 1,
-    printableColumns: options.printableColumns || DEFAULT_PAPER.printableColumns
+    printableColumns: options.printableColumns || DEFAULT_PAPER.printableColumns,
+    editTarget: options.editTarget || null,
+    editZones: options.editZones || []
   };
 }
 
@@ -1100,7 +1208,14 @@ function renderBlockModel(block) {
     case 'qr':
       return renderQr(block.qr);
     case 'spacer':
-      return `<div class="thermal-spacer" style="--spacer-lines:${block.lines}"></div>`;
+      return `<div class="thermal-spacer" ${editAttributes({
+        field: 'lines',
+        label: 'Spacer lines',
+        inputType: 'number',
+        min: 1,
+        max: 12,
+        step: 1
+      })} style="--spacer-lines:${block.lines}"></div>`;
     default:
       return '';
   }
@@ -1112,7 +1227,7 @@ function renderThermalLine(line) {
     line.bold ? 'is-bold' : '',
     line.underline ? 'is-underlined' : ''
   ].filter(Boolean).join(' ');
-  return `<div class="${classes}" data-align="${escapeHtml(line.align)}" style="--columns:${line.printableColumns};--width-multiplier:${line.widthMultiplier};--height-multiplier:${line.heightMultiplier}">${renderThermalLineRaster(line)}</div>`;
+  return `<div class="${classes}" data-align="${escapeHtml(line.align)}" ${editAttributes(line.editTarget)} style="--columns:${line.printableColumns};--width-multiplier:${line.widthMultiplier};--height-multiplier:${line.heightMultiplier}">${renderThermalLineRaster(line)}${renderEditZones(line)}</div>`;
 }
 
 function renderThermalLineRaster(line, className = 'thermal-line-raster') {
@@ -1162,7 +1277,10 @@ function renderBarcode(barcode) {
   const hriBelow = barcode.hri === 'below' || barcode.hri === 'both';
   const hri = renderHri(barcode.value);
   return `
-    <div class="thermal-barcode" data-align="${escapeHtml(barcode.align)}" data-barcode-type="${escapeHtml(barcode.type)}">
+    <div class="thermal-barcode" data-align="${escapeHtml(barcode.align)}" data-barcode-type="${escapeHtml(barcode.type)}" ${editAttributes({
+      field: 'value',
+      label: 'Barcode value'
+    })}>
       ${hriAbove ? hri : ''}
       ${renderBarcodeSvg(barcode)}
       ${hriBelow ? hri : ''}
@@ -1194,10 +1312,39 @@ function renderQr(qr) {
     row.map((filled, x) => (filled ? `<rect x="${x}" y="${y}" width="1" height="1"></rect>` : ''))
   ).join('');
   return `
-    <div class="thermal-qr" data-align="${escapeHtml(qr.align)}">
+    <div class="thermal-qr" data-align="${escapeHtml(qr.align)}" ${editAttributes({
+      field: 'value',
+      label: 'QR value',
+      multiline: true
+    })}>
       <svg class="thermal-qr-svg" viewBox="0 0 ${qr.matrix.length} ${qr.matrix.length}" style="--qr-size-dots:${qr.sizeDots}" shape-rendering="crispEdges" role="img" aria-label="QR preview">${rects}</svg>
     </div>
   `;
+}
+
+function renderEditZones(line) {
+  return (line.editZones || []).map((zone) => {
+    const left = (zone.leftColumns / line.printableColumns) * 100;
+    const width = (zone.widthColumns / line.printableColumns) * 100;
+    return `<span class="preview-edit-zone" ${editAttributes(zone)} style="--zone-left:${left}%;--zone-width:${width}%"></span>`;
+  }).join('');
+}
+
+function editAttributes(target) {
+  if (!target) return '';
+  const attributes = [];
+  if (target.kind) attributes.push(`data-preview-edit-kind="${escapeHtml(target.kind)}"`);
+  if (target.field) attributes.push(`data-preview-edit-field="${escapeHtml(target.field)}"`);
+  if (target.itemId) attributes.push(`data-preview-edit-item-id="${escapeHtml(target.itemId)}"`);
+  if (target.label) attributes.push(`data-preview-edit-label="${escapeHtml(target.label)}"`);
+  if (target.inputType) attributes.push(`data-preview-edit-input="${escapeHtml(target.inputType)}"`);
+  if (target.multiline) attributes.push('data-preview-edit-multiline="true"');
+  if (target.min !== undefined) attributes.push(`data-preview-edit-min="${escapeHtml(target.min)}"`);
+  if (target.max !== undefined) attributes.push(`data-preview-edit-max="${escapeHtml(target.max)}"`);
+  if (target.step !== undefined) attributes.push(`data-preview-edit-step="${escapeHtml(target.step)}"`);
+  if (target.maxLength !== undefined) attributes.push(`data-preview-edit-maxlength="${escapeHtml(target.maxLength)}"`);
+  if (target.options) attributes.push(`data-preview-edit-options="${escapeHtml(target.options.map((option) => `${option.value}:${option.label}`).join('|'))}"`);
+  return attributes.join(' ');
 }
 
 function bitsToRuns(bits) {

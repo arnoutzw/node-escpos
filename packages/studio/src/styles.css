@@ -347,6 +347,7 @@ textarea {
   transform-origin: top center;
   font-family: "Courier New", monospace;
   image-rendering: pixelated;
+  position: relative;
 }
 
 .preview-block {
@@ -369,6 +370,7 @@ textarea {
 }
 
 .thermal-line {
+  position: relative;
   display: flex;
   align-items: flex-start;
   width: var(--printable-width);
@@ -397,6 +399,7 @@ textarea {
 
 .thermal-line-raster {
   width: var(--printable-width);
+  pointer-events: none;
 }
 
 .thermal-hri-raster {
@@ -452,6 +455,53 @@ textarea {
   overflow: hidden;
 }
 
+[data-preview-edit-field],
+[data-preview-edit-kind] {
+  cursor: text;
+}
+
+.preview-edit-zone {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  left: var(--zone-left);
+  width: var(--zone-width);
+}
+
+.preview-edit-zone:hover {
+  background: rgba(15, 118, 110, 0.12);
+}
+
+.preview-inline-editor {
+  position: absolute;
+  z-index: 20;
+  display: block;
+  box-sizing: border-box;
+  padding: 2px;
+  background: rgba(255, 253, 246, 0.96);
+  border: 1px solid var(--accent);
+  box-shadow: 0 4px 12px rgba(32, 32, 29, 0.18);
+}
+
+.preview-inline-editor input,
+.preview-inline-editor textarea {
+  width: 100%;
+  min-height: inherit;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 0;
+  padding: 2px 3px;
+  background: transparent;
+  color: #050505;
+  font-family: "Courier New", monospace;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  outline: 0;
+  resize: none;
+}
+
 .selected-type {
   color: var(--muted);
   font-size: 12px;
@@ -488,7 +538,7 @@ textarea {
 
 .item-line {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 58px 82px 30px;
+  grid-template-columns: minmax(0, 1fr) 74px 58px 82px 30px;
   gap: 6px;
   align-items: center;
 }

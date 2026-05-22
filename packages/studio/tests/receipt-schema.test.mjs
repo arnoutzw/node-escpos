@@ -3,8 +3,10 @@ import { describe, it } from 'node:test';
 
 import {
   BARCODE_TYPES,
+  DUTCH_BTW_CATEGORIES,
   calculateReceiptTotals,
   createDefaultReceiptDocument,
+  createReceiptItem,
   validateReceiptDocument
 } from '../src/receipt-schema.js';
 
@@ -55,6 +57,39 @@ describe('receipt schema', () => {
     });
   });
 
+  it('calculates Dutch BTW split totals per item category', () => {
+    const totals = calculateReceiptTotals([
+      { label: 'Machine', quantity: 2, unitPrice: 4.5, taxCategory: 'btw_hoog' },
+      { label: 'Food', quantity: 1, unitPrice: 10, taxCategory: 'btw_laag' },
+      { label: 'Export', quantity: 3, unitPrice: 2, taxCategory: 'btw_0' }
+    ]);
+
+    assert.deepEqual(
+      DUTCH_BTW_CATEGORIES.map((category) => [category.value, category.label, category.rate]),
+      [
+        ['btw_hoog', 'BTW hoog', 0.21],
+        ['btw_laag', 'BTW laag', 0.09],
+        ['btw_0', 'BTW 0%', 0]
+      ]
+    );
+    assert.deepEqual(totals, {
+      subtotal: 25,
+      tax: 2.79,
+      total: 27.79,
+      taxBreakdown: [
+        { category: 'btw_hoog', label: 'BTW hoog', rate: 0.21, subtotal: 9, tax: 1.89, total: 10.89 },
+        { category: 'btw_laag', label: 'BTW laag', rate: 0.09, subtotal: 10, tax: 0.9, total: 10.9 },
+        { category: 'btw_0', label: 'BTW 0%', rate: 0, subtotal: 6, tax: 0, total: 6 }
+      ]
+    });
+  });
+
+  it('creates new receipt items with Dutch BTW hoog as the default category', () => {
+    const item = createReceiptItem('Notebook', 2, 4.5);
+
+    assert.equal(item.taxCategory, 'btw_hoog');
+  });
+
   it('validates required printer and content fields', () => {
     const receipt = createDefaultReceiptDocument();
     receipt.printer.host = '';
@@ -66,5 +101,16 @@ describe('receipt schema', () => {
     assert.match(result.errors.join('\n'), /printer host/i);
     assert.match(result.errors.join('\n'), /unsupported barcode/i);
     assert.match(result.errors.join('\n'), /barcode value/i);
+  });
+
+  it('rejects unsupported per-item Dutch BTW categories', () => {
+    const receipt = createDefaultReceiptDocument();
+    const itemization = receipt.blocks.find((block) => block.type === 'itemization');
+    itemization.items[0].taxCategory = 'btw_vrij';
+
+    const result = validateReceiptDocument(receipt);
+
+    assert.equal(result.valid, false);
+    assert.match(result.errors.join('\n'), /BTW category/i);
   });
 });

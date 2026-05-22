@@ -14,6 +14,10 @@ function itemLine(label, quantity, total) {
   return `${label.padEnd(25, ' ').slice(0, 25)} ${String(quantity).padStart(4, ' ')} ${String(total).padStart(10, ' ')}`;
 }
 
+function btwItemLine(label, btw, quantity, total) {
+  return `${label.padEnd(20, ' ').slice(0, 20)} ${String(btw).padEnd(5, ' ').slice(0, 5)} ${String(quantity).padStart(4, ' ')} ${String(total).padStart(10, ' ')}`;
+}
+
 describe('thermal print preview model', () => {
   it('lays out text with the same printable columns and ESC/POS size multipliers as the encoder', () => {
     const receipt = createDefaultReceiptDocument();
@@ -81,6 +85,42 @@ describe('thermal print preview model', () => {
     assert.equal(block.lines.at(-1).bold, true);
   });
 
+  it('renders itemization with Dutch BTW categories and split BTW totals', () => {
+    const receipt = createDefaultReceiptDocument();
+    receipt.blocks = [
+      {
+        id: 'items',
+        type: 'itemization',
+        showTax: true,
+        items: [
+          { id: 'item-1', label: 'Machine', quantity: 2, unitPrice: 4.5, taxCategory: 'btw_hoog' },
+          { id: 'item-2', label: 'Food', quantity: 1, unitPrice: 10, taxCategory: 'btw_laag' },
+          { id: 'item-3', label: 'Export', quantity: 3, unitPrice: 2, taxCategory: 'btw_0' }
+        ]
+      }
+    ];
+
+    const [block] = buildThermalPreviewModel(receipt);
+
+    assert.deepEqual(
+      block.lines.map((line) => line.text),
+      [
+        btwItemLine('Item', 'BTW', 'Qty', 'Total'),
+        '-'.repeat(42),
+        btwItemLine('Machine', 'Hoog', '2', '9.00'),
+        btwItemLine('Food', 'Laag', '1', '10.00'),
+        btwItemLine('Export', '0%', '3', '6.00'),
+        '-'.repeat(42),
+        `${'Subtotal'.padEnd(31, ' ')}      25.00`,
+        `${'BTW hoog 21%'.padEnd(31, ' ')}       1.89`,
+        `${'BTW laag 9%'.padEnd(31, ' ')}       0.90`,
+        `${'BTW 0%'.padEnd(31, ' ')}       0.00`,
+        `${'Total'.padEnd(31, ' ')}      27.79`
+      ]
+    );
+    assert.equal(block.lines[2].editZones.some((zone) => zone.kind === 'item-taxCategory'), true);
+  });
+
   it('renders preview HTML from thermal rows instead of table-based mockup layout', () => {
     const receipt = createDefaultReceiptDocument();
     receipt.blocks = [
@@ -100,6 +140,63 @@ describe('thermal print preview model', () => {
     assert.match(html, /Thermal paper/);
     assert.doesNotMatch(html, /<table/);
     assert.doesNotMatch(html, /receipt-items/);
+  });
+
+  it('marks each editable preview element with inline edit metadata', () => {
+    const receipt = createDefaultReceiptDocument();
+    receipt.blocks = [
+      {
+        id: 'text',
+        type: 'text',
+        text: 'Editable text',
+        align: 'left',
+        bold: false,
+        underline: false,
+        width: 1,
+        height: 1
+      },
+      {
+        id: 'items',
+        type: 'itemization',
+        taxRate: 0.21,
+        showTax: true,
+        items: [{ id: 'item-1', label: 'Notebook', quantity: 2, unitPrice: 4.5, taxCategory: 'btw_hoog' }]
+      },
+      { id: 'rule', type: 'divider', character: '-' },
+      { id: 'barcode', type: 'barcode', barcodeType: 'CODE128', value: 'ORDER-1007', width: 3, height: 80, hri: 'below', align: 'center' },
+      { id: 'qr', type: 'qr', value: 'https://example.test/order/1007', size: 6, level: 'M', align: 'center' },
+      { id: 'space', type: 'spacer', lines: 2 }
+    ];
+
+    const html = renderThermalPreviewHtml(receipt, 'text');
+
+    assert.match(html, /data-preview-edit-field="text"/);
+    assert.match(html, /data-preview-edit-kind="item-label"[^>]+data-preview-edit-item-id="item-1"/);
+    assert.match(html, /data-preview-edit-kind="item-taxCategory"[^>]+data-preview-edit-item-id="item-1"/);
+    assert.match(html, /data-preview-edit-kind="item-quantity"[^>]+data-preview-edit-item-id="item-1"/);
+    assert.match(html, /data-preview-edit-kind="item-unitPrice"[^>]+data-preview-edit-item-id="item-1"/);
+    assert.match(html, /data-preview-edit-field="character"/);
+    assert.match(html, /data-preview-edit-field="value"[^>]+data-preview-edit-label="Barcode value"/);
+    assert.match(html, /data-preview-edit-field="value"[^>]+data-preview-edit-label="QR value"/);
+    assert.match(html, /data-preview-edit-field="lines"/);
+  });
+
+  it('keeps legacy itemization tax rate metadata for receipts without per-item BTW categories', () => {
+    const receipt = createDefaultReceiptDocument();
+    receipt.blocks = [
+      {
+        id: 'items',
+        type: 'itemization',
+        taxRate: 0.21,
+        showTax: true,
+        items: [{ id: 'item-1', label: 'Notebook', quantity: 2, unitPrice: 4.5 }]
+      }
+    ];
+
+    const html = renderThermalPreviewHtml(receipt, 'items');
+
+    assert.match(html, /data-preview-edit-field="taxRate"/);
+    assert.doesNotMatch(html, /data-preview-edit-kind="item-taxCategory"/);
   });
 
   it('renders text as ESC/POS-style bitmap cells instead of browser font text', () => {

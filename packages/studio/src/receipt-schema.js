@@ -27,6 +27,12 @@ export const BARCODE_TYPES = Object.freeze([
   { value: 'QR_CODE', label: 'QR Code', example: 'https://example.com/order/1007' }
 ]);
 
+export const DUTCH_BTW_CATEGORIES = Object.freeze([
+  { value: 'btw_hoog', label: 'BTW hoog', shortLabel: 'Hoog', rate: 0.21 },
+  { value: 'btw_laag', label: 'BTW laag', shortLabel: 'Laag', rate: 0.09 },
+  { value: 'btw_0', label: 'BTW 0%', shortLabel: '0%', rate: 0 }
+]);
+
 export const ALIGNMENTS = Object.freeze(['left', 'center', 'right']);
 
 let idCounter = 0;
@@ -41,7 +47,8 @@ export function createReceiptItem(label = 'New item', quantity = 1, unitPrice = 
     id: nextId('item'),
     label,
     quantity,
-    unitPrice
+    unitPrice,
+    taxCategory: 'btw_hoog'
   };
 }
 
@@ -140,8 +147,8 @@ export function createDefaultReceiptDocument() {
         taxRate: 0.21,
         showTax: true,
         items: [
-          { id: 'item-1', label: 'Espresso', quantity: 2, unitPrice: 2.8 },
-          { id: 'item-2', label: 'Thermal paper roll', quantity: 1, unitPrice: 5.5 }
+          { id: 'item-1', label: 'Espresso', quantity: 2, unitPrice: 2.8, taxCategory: 'btw_hoog' },
+          { id: 'item-2', label: 'Thermal paper roll', quantity: 1, unitPrice: 5.5, taxCategory: 'btw_hoog' }
         ]
       },
       { id: 'bottom-rule', type: 'divider', character: '-' },
@@ -187,6 +194,10 @@ export function roundMoney(value) {
 }
 
 export function calculateReceiptTotals(items, taxRate = 0) {
+  if (hasDutchBtwItems(items)) {
+    return calculateDutchBtwTotals(items, taxRate);
+  }
+
   const subtotal = roundMoney(
     (items || []).reduce((sum, item) => {
       const quantity = Number(item.quantity) || 0;
@@ -199,6 +210,59 @@ export function calculateReceiptTotals(items, taxRate = 0) {
     subtotal,
     tax,
     total: roundMoney(subtotal + tax)
+  };
+}
+
+export function hasDutchBtwItems(items) {
+  return (items || []).some((item) => item.taxCategory);
+}
+
+export function getDutchBtwCategory(value, fallbackRate = 0.21) {
+  const category = DUTCH_BTW_CATEGORIES.find((entry) => entry.value === value);
+  if (category) return category;
+
+  const numericRate = Number(fallbackRate) || 0;
+  const fallback = DUTCH_BTW_CATEGORIES.find((entry) => Math.abs(entry.rate - numericRate) < 0.000001);
+  return fallback || DUTCH_BTW_CATEGORIES[0];
+}
+
+export function isDutchBtwCategory(value) {
+  return DUTCH_BTW_CATEGORIES.some((entry) => entry.value === value);
+}
+
+function calculateDutchBtwTotals(items, fallbackTaxRate = 0.21) {
+  const breakdown = DUTCH_BTW_CATEGORIES.map((category) => ({
+    category: category.value,
+    label: category.label,
+    rate: category.rate,
+    subtotal: 0,
+    tax: 0,
+    total: 0
+  }));
+
+  for (const item of items || []) {
+    const category = getDutchBtwCategory(item.taxCategory, fallbackTaxRate);
+    const lineSubtotal = roundMoney((Number(item.quantity) || 0) * (Number(item.unitPrice) || 0));
+    const entry = breakdown.find((candidate) => candidate.category === category.value);
+    entry.subtotal = roundMoney(entry.subtotal + lineSubtotal);
+  }
+
+  const taxBreakdown = breakdown
+    .filter((entry) => entry.subtotal !== 0)
+    .map((entry) => ({
+      ...entry,
+      tax: roundMoney(entry.subtotal * entry.rate),
+      total: roundMoney(entry.subtotal + roundMoney(entry.subtotal * entry.rate))
+    }));
+
+  const subtotal = roundMoney(taxBreakdown.reduce((sum, entry) => sum + entry.subtotal, 0));
+  const tax = roundMoney(taxBreakdown.reduce((sum, entry) => sum + entry.tax, 0));
+
+  return {
+    subtotal,
+    tax,
+    total: roundMoney(subtotal + tax),
+    taxBreakdown
   };
 }
 
@@ -295,5 +359,8 @@ function validateItemizationBlock(block, errors) {
     if (!String(item.label || '').trim()) errors.push('Item labels are required.');
     if (Number(item.quantity) <= 0) errors.push(`Item "${item.label || 'unknown'}" quantity must be greater than zero.`);
     if (Number(item.unitPrice) < 0) errors.push(`Item "${item.label || 'unknown'}" unit price cannot be negative.`);
+    if (item.taxCategory && !isDutchBtwCategory(item.taxCategory)) {
+      errors.push(`Item "${item.label || 'unknown'}" has an unsupported BTW category.`);
+    }
   }
 }

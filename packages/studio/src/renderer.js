@@ -1,16 +1,19 @@
 import {
+  DUTCH_BTW_CATEGORIES,
   LINEAR_BARCODE_TYPES,
   cloneReceiptDocument,
   createBlock,
   createDefaultReceiptDocument,
   createReceiptItem,
+  getDutchBtwCategory,
   validateReceiptDocument
 } from './receipt-schema.js';
 import { renderThermalPreviewHtml } from './thermal-preview.js';
 
 const state = {
   receipt: createDefaultReceiptDocument(),
-  selectedBlockId: 'store-name'
+  selectedBlockId: 'store-name',
+  previewEditor: null
 };
 
 const elements = {
@@ -25,6 +28,8 @@ const elements = {
   deleteBlock: document.getElementById('delete-block'),
   previewScale: document.getElementById('preview-scale')
 };
+
+let renderingPreviewEditor = false;
 
 document.querySelectorAll('[data-add-block]').forEach((button) => {
   button.addEventListener('click', () => {
@@ -49,11 +54,15 @@ elements.blockList.addEventListener('click', (event) => {
 });
 
 elements.preview.addEventListener('click', (event) => {
+  if (event.target.closest('.preview-inline-editor')) return;
   const block = event.target.closest('[data-block-id]');
   if (!block) return;
-  state.selectedBlockId = block.dataset.blockId;
-  render();
+  selectPreviewBlock(block.dataset.blockId);
 });
+elements.preview.addEventListener('dblclick', handlePreviewDoubleClick);
+elements.preview.addEventListener('input', handlePreviewEditorInput);
+elements.preview.addEventListener('keydown', handlePreviewEditorKeyDown);
+elements.preview.addEventListener('focusout', handlePreviewEditorFocusOut);
 
 elements.deleteBlock.addEventListener('click', () => {
   if (state.receipt.blocks.length <= 1) return;
@@ -118,15 +127,7 @@ function handleInspectorInput(event) {
   if (!block) return;
 
   const value = readFieldValue(field);
-  const fieldName = field.dataset.field;
-
-  if (field.dataset.itemId) {
-    const item = block.items.find((entry) => entry.id === field.dataset.itemId);
-    if (!item) return;
-    item[fieldName] = fieldName === 'label' ? value : Number(value);
-  } else {
-    block[fieldName] = coerceBlockValue(fieldName, value);
-  }
+  applyFieldValue(block, field.dataset.field, value, field.dataset.itemId);
 
   renderPreview();
   renderBlockList();
@@ -158,10 +159,167 @@ function readFieldValue(field) {
   return field.value;
 }
 
+function applyFieldValue(block, fieldName, value, itemId = null) {
+  if (itemId) {
+    const item = block.items?.find((entry) => entry.id === itemId);
+    if (!item) return;
+    item[fieldName] = ['label', 'taxCategory'].includes(fieldName) ? value : Number(value);
+    return;
+  }
+
+  block[fieldName] = coerceBlockValue(fieldName, value);
+}
+
 function coerceBlockValue(fieldName, value) {
   if (['width', 'height', 'lines', 'size'].includes(fieldName)) return Number(value);
   if (fieldName === 'taxRate') return Number(value) / 100;
+  if (fieldName === 'character') return String(value).slice(0, 1);
   return value;
+}
+
+function handlePreviewDoubleClick(event) {
+  const editTarget = event.target.closest('[data-preview-edit-field], [data-preview-edit-kind]');
+  if (!editTarget || editTarget.closest('.preview-inline-editor')) return;
+
+  const blockElement = editTarget.closest('[data-block-id]');
+  if (!blockElement) return;
+
+  const block = state.receipt.blocks.find((entry) => entry.id === blockElement.dataset.blockId);
+  if (!block) return;
+
+  const editor = previewEditorFromTarget(block, editTarget);
+  if (!editor) return;
+
+  event.preventDefault();
+  state.selectedBlockId = block.id;
+  state.previewEditor = editor;
+  renderBlockList();
+  renderInspector();
+  renderPreview({ selectAll: true });
+}
+
+function handlePreviewEditorInput(event) {
+  const field = event.target.closest('[data-preview-editor-field]');
+  if (!field || !state.previewEditor) return;
+
+  const selection = selectionFromField(field);
+  state.previewEditor.value = readFieldValue(field);
+  applyPreviewEditorValue(state.previewEditor.value);
+  renderPreview({ selection });
+  renderBlockList();
+  renderInspector();
+}
+
+function handlePreviewEditorKeyDown(event) {
+  const field = event.target.closest('[data-preview-editor-field]');
+  if (!field || !state.previewEditor) return;
+
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    applyPreviewEditorValue(state.previewEditor.originalValue);
+    finishPreviewEdit();
+    return;
+  }
+
+  const commandEnter = event.key === 'Enter' && (event.metaKey || event.ctrlKey);
+  const singleLineEnter = event.key === 'Enter' && !state.previewEditor.multiline;
+  if (commandEnter || singleLineEnter) {
+    event.preventDefault();
+    finishPreviewEdit();
+  }
+}
+
+function handlePreviewEditorFocusOut(event) {
+  if (renderingPreviewEditor || !event.target.closest('[data-preview-editor-field]')) return;
+  window.setTimeout(() => {
+    if (elements.preview.querySelector('.preview-inline-editor:focus-within')) return;
+    finishPreviewEdit();
+  }, 0);
+}
+
+function previewEditorFromTarget(block, target) {
+  const field = target.dataset.previewEditField;
+  if (!field) return null;
+
+  const value = previewEditValue(block, field, target.dataset.previewEditItemId);
+  const rect = previewEditorRect(target);
+
+  return {
+    blockId: block.id,
+    field,
+    itemId: target.dataset.previewEditItemId || null,
+    label: target.dataset.previewEditLabel || 'Edit value',
+    inputType: target.dataset.previewEditInput || 'text',
+    multiline: target.dataset.previewEditMultiline === 'true',
+    min: target.dataset.previewEditMin || '',
+    max: target.dataset.previewEditMax || '',
+    step: target.dataset.previewEditStep || '',
+    maxLength: target.dataset.previewEditMaxlength || '',
+    options: parsePreviewEditOptions(target.dataset.previewEditOptions || ''),
+    originalValue: String(value ?? ''),
+    value: String(value ?? ''),
+    ...rect
+  };
+}
+
+function previewEditorRect(target) {
+  const paperRect = elements.preview.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  const scale = Number(elements.previewScale.value) || 1;
+  const left = Math.max(0, (targetRect.left - paperRect.left) / scale);
+  const top = Math.max(0, (targetRect.top - paperRect.top) / scale);
+  const paperWidth = paperRect.width / scale;
+  const width = Math.min(Math.max(targetRect.width / scale, 72), Math.max(72, paperWidth - left));
+  const height = Math.max(targetRect.height / scale, 24);
+
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    width: Math.round(width),
+    height: Math.round(height)
+  };
+}
+
+function previewEditValue(block, fieldName, itemId = null) {
+  if (itemId) {
+    const item = block.items?.find((entry) => entry.id === itemId);
+    if (fieldName === 'taxCategory') return getDutchBtwCategory(item?.taxCategory, block.taxRate).value;
+    return item?.[fieldName] ?? '';
+  }
+  if (fieldName === 'taxRate') return (Number(block.taxRate) || 0) * 100;
+  return block[fieldName] ?? '';
+}
+
+function applyPreviewEditorValue(value) {
+  const editor = state.previewEditor;
+  if (!editor) return;
+
+  const block = state.receipt.blocks.find((entry) => entry.id === editor.blockId);
+  if (!block) return;
+
+  applyFieldValue(block, editor.field, value, editor.itemId);
+}
+
+function selectionFromField(field) {
+  if (typeof field.selectionStart !== 'number') return null;
+  return {
+    start: field.selectionStart,
+    end: field.selectionEnd
+  };
+}
+
+function finishPreviewEdit() {
+  state.previewEditor = null;
+  renderPreview();
+  renderBlockList();
+  renderInspector();
+}
+
+function selectPreviewBlock(blockId) {
+  state.selectedBlockId = blockId;
+  renderBlockList();
+  renderInspector();
+  updatePreviewSelection();
 }
 
 function getSelectedBlock() {
@@ -202,8 +360,96 @@ function renderBlockList() {
   `).join('');
 }
 
-function renderPreview() {
-  elements.preview.innerHTML = renderThermalPreviewHtml(state.receipt, state.selectedBlockId);
+function renderPreview(options = {}) {
+  renderPreviewWithOptions(options);
+}
+
+function renderPreviewWithOptions(options = {}) {
+  renderingPreviewEditor = true;
+  elements.preview.innerHTML = `${renderThermalPreviewHtml(state.receipt, state.selectedBlockId)}${renderPreviewInlineEditor()}`;
+  renderingPreviewEditor = false;
+  focusPreviewEditor(options);
+}
+
+function updatePreviewSelection() {
+  elements.preview.querySelectorAll('.preview-block').forEach((block) => {
+    block.classList.toggle('is-selected', block.dataset.blockId === state.selectedBlockId);
+  });
+}
+
+function renderPreviewInlineEditor() {
+  const editor = state.previewEditor;
+  if (!editor) return '';
+
+  const width = Math.max(editor.width, editor.multiline ? 168 : 84);
+  const height = Math.max(editor.height, editor.multiline ? 42 : 24);
+  const style = `left:${editor.left}px;top:${editor.top}px;width:${width}px;min-height:${height}px`;
+  const attributes = previewEditorAttributes(editor);
+
+  if (editor.multiline) {
+    const textareaAttributes = previewEditorAttributes(editor, { includeType: false });
+    return `
+      <label class="preview-inline-editor" style="${style}">
+        <textarea ${textareaAttributes}>${escapeHtml(editor.value)}</textarea>
+      </label>
+    `;
+  }
+
+  if (editor.inputType === 'select') {
+    const selectAttributes = previewEditorAttributes(editor, { includeType: false });
+    return `
+      <label class="preview-inline-editor" style="${style}">
+        <select ${selectAttributes}>
+          ${editor.options.map((option) => `<option value="${escapeHtml(option.value)}" ${option.value === editor.value ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}
+        </select>
+      </label>
+    `;
+  }
+
+  return `
+    <label class="preview-inline-editor" style="${style}">
+      <input ${attributes} value="${escapeHtml(editor.value)}">
+    </label>
+  `;
+}
+
+function parsePreviewEditOptions(value) {
+  return String(value || '').split('|').filter(Boolean).map((entry) => {
+    const [optionValue, ...labelParts] = entry.split(':');
+    return {
+      value: optionValue,
+      label: labelParts.join(':') || optionValue
+    };
+  });
+}
+
+function previewEditorAttributes(editor, options = {}) {
+  const attributes = [
+    `data-preview-editor-field="${escapeHtml(editor.field)}"`,
+    `aria-label="${escapeHtml(editor.label)}"`,
+    'autocomplete="off"',
+    'spellcheck="false"'
+  ];
+  if (options.includeType !== false) attributes.splice(2, 0, `type="${escapeHtml(editor.inputType)}"`);
+  if (editor.itemId) attributes.push(`data-preview-editor-item-id="${escapeHtml(editor.itemId)}"`);
+  if (editor.min) attributes.push(`min="${escapeHtml(editor.min)}"`);
+  if (editor.max) attributes.push(`max="${escapeHtml(editor.max)}"`);
+  if (editor.step) attributes.push(`step="${escapeHtml(editor.step)}"`);
+  if (editor.maxLength) attributes.push(`maxlength="${escapeHtml(editor.maxLength)}"`);
+  return attributes.join(' ');
+}
+
+function focusPreviewEditor(options = {}) {
+  if (!state.previewEditor) return;
+  const field = elements.preview.querySelector('[data-preview-editor-field]');
+  if (!field) return;
+
+  field.focus({ preventScroll: true });
+  if (options.selectAll && typeof field.select === 'function') {
+    field.select();
+  } else if (options.selection && typeof field.setSelectionRange === 'function') {
+    field.setSelectionRange(options.selection.start, options.selection.end);
+  }
 }
 
 function renderInspector() {
@@ -234,7 +480,7 @@ function inspectorMarkup(block) {
           <label class="check-row"><input data-field="showTax" type="checkbox" ${block.showTax === false ? '' : 'checked'}> Show tax</label>
         </div>
         <div class="item-editor">
-          ${block.items.map((item) => itemMarkup(item)).join('')}
+          ${block.items.map((item) => itemMarkup(item, block.taxRate)).join('')}
           <button type="button" class="secondary-command" data-add-item="true">Add item</button>
         </div>
       `;
@@ -265,14 +511,24 @@ function inspectorMarkup(block) {
   }
 }
 
-function itemMarkup(item) {
+function itemMarkup(item, fallbackTaxRate = 0.21) {
   return `
     <div class="item-line">
       <input data-item-id="${escapeHtml(item.id)}" data-field="label" value="${escapeHtml(item.label)}" aria-label="Item label">
+      ${itemTaxField(item, fallbackTaxRate)}
       <input data-item-id="${escapeHtml(item.id)}" data-field="quantity" type="number" min="0.01" step="0.01" value="${Number(item.quantity)}" aria-label="Quantity">
       <input data-item-id="${escapeHtml(item.id)}" data-field="unitPrice" type="number" min="0" step="0.01" value="${Number(item.unitPrice)}" aria-label="Unit price">
       <button type="button" data-delete-item="${escapeHtml(item.id)}" aria-label="Delete item">x</button>
     </div>
+  `;
+}
+
+function itemTaxField(item, fallbackTaxRate) {
+  const current = getDutchBtwCategory(item.taxCategory, fallbackTaxRate).value;
+  return `
+    <select data-item-id="${escapeHtml(item.id)}" data-field="taxCategory" aria-label="BTW category">
+      ${DUTCH_BTW_CATEGORIES.map((category) => `<option value="${escapeHtml(category.value)}" ${category.value === current ? 'selected' : ''}>${escapeHtml(category.shortLabel)}</option>`).join('')}
+    </select>
   `;
 }
 

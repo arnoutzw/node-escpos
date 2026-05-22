@@ -37,6 +37,30 @@ describe('escpos encoder', () => {
     assert.ok(includesSequence(job, [0x1d, 0x56, 0x00]), 'full cut command is present');
   });
 
+  it('prints split Dutch BTW totals for mixed item categories', () => {
+    const receipt = createDefaultReceiptDocument();
+    receipt.blocks = [
+      { id: 'items', type: 'itemization', showTax: true, items: [
+        { label: 'Machine', quantity: 2, unitPrice: 4.5, taxCategory: 'btw_hoog' },
+        { label: 'Food', quantity: 1, unitPrice: 10, taxCategory: 'btw_laag' },
+        { label: 'Export', quantity: 3, unitPrice: 2, taxCategory: 'btw_0' }
+      ] }
+    ];
+
+    const text = new TextDecoder().decode(buildEscposJob(receipt));
+
+    assert.match(text, /BTW/);
+    assert.match(text, /Hoog/);
+    assert.match(text, /Laag/);
+    assert.match(text, /0%/);
+    assert.match(text, /BTW hoog 21%/);
+    assert.match(text, /1\.89/);
+    assert.match(text, /BTW laag 9%/);
+    assert.match(text, /0\.90/);
+    assert.match(text, /BTW 0%/);
+    assert.match(text, /27\.79/);
+  });
+
   it('rejects unsupported barcode types before bytes are sent to the printer', () => {
     const receipt = createDefaultReceiptDocument();
     receipt.blocks = [{ id: 'barcode', type: 'barcode', barcodeType: 'BAD', value: '123' }];
