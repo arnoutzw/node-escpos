@@ -1,4 +1,6 @@
 import { DEFAULT_PRINTER, DEFAULT_PAPER } from './receipt-schema.js';
+import { buildDailyBriefing } from './daily-briefing.js';
+import { sendReceiptToPrinter } from './printer-client.js';
 
 const HEADER_LINE = '═══ DAILY BRIEFING ═══';
 const SECTION_CHAR = '-';
@@ -54,6 +56,24 @@ export function buildBriefingReceipt(briefingData, options = {}) {
     paper: { ...DEFAULT_PAPER },
     blocks
   };
+}
+
+export async function printDailyBriefing(options = {}) {
+  const fetchImpl = options.fetchImpl || fetch;
+  const locationQuery = options.locationQuery || null;
+
+  const briefingData = await buildDailyBriefing({
+    fetchImpl,
+    locationQuery,
+    now: options.now
+  });
+
+  const receipt = buildBriefingReceipt(briefingData, {
+    locationName: briefingData.weather?.location,
+    printer: options.printer
+  });
+
+  return sendReceiptToPrinter(receipt, options.transport);
 }
 
 function formatTimestamp(isoString) {

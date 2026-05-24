@@ -13,10 +13,18 @@ import { renderThermalPreviewHtml } from './thermal-preview.js';
 const state = {
   receipt: createDefaultReceiptDocument(),
   selectedBlockId: 'store-name',
-  previewEditor: null
+  previewEditor: null,
+  activeTab: 'designer',
+  briefing: {
+    status: 'idle',
+    data: null,
+    error: null
+  }
 };
 
 const elements = {
+  tabButtons: [...document.querySelectorAll('[data-tab]')],
+  tabPanels: [...document.querySelectorAll('[data-tab-panel]')],
   preview: document.getElementById('receipt-preview'),
   blockList: document.getElementById('block-list'),
   inspector: document.getElementById('inspector-form'),
@@ -26,7 +34,16 @@ const elements = {
   printButton: document.getElementById('print-button'),
   printStatus: document.getElementById('print-status'),
   deleteBlock: document.getElementById('delete-block'),
-  previewScale: document.getElementById('preview-scale')
+  previewScale: document.getElementById('preview-scale'),
+  previewScaleValue: document.getElementById('preview-scale-value'),
+  briefingRefresh: document.getElementById('briefing-refresh'),
+  briefingLocation: document.getElementById('briefing-location'),
+  briefingStatus: document.getElementById('briefing-status'),
+  briefingWeather: document.getElementById('briefing-weather'),
+  briefingHeadlines: document.getElementById('briefing-headlines'),
+  briefingUpdated: document.getElementById('briefing-updated'),
+  briefingPrint: document.getElementById('briefing-print'),
+  briefingPrintStatus: document.getElementById('briefing-print-status')
 };
 
 let renderingPreviewEditor = false;
@@ -38,6 +55,10 @@ document.querySelectorAll('[data-add-block]').forEach((button) => {
     state.selectedBlockId = block.id;
     render();
   });
+});
+
+elements.tabButtons.forEach((button) => {
+  button.addEventListener('click', () => switchTab(button.dataset.tab));
 });
 
 elements.blockList.addEventListener('click', (event) => {
@@ -75,18 +96,139 @@ elements.deleteBlock.addEventListener('click', () => {
 
 elements.printerHost.addEventListener('input', syncPrinterInputs);
 elements.printerPort.addEventListener('input', syncPrinterInputs);
-elements.previewScale.addEventListener('input', () => {
-  elements.preview.style.setProperty('--preview-scale', elements.previewScale.value);
-});
+elements.previewScale.addEventListener('input', syncPreviewScale);
 
 elements.inspector.addEventListener('input', handleInspectorInput);
 elements.inspector.addEventListener('change', handleInspectorInput);
 elements.inspector.addEventListener('click', handleInspectorClick);
 elements.printButton.addEventListener('click', handlePrint);
+elements.briefingRefresh.addEventListener('click', () => loadDailyBriefing());
+elements.briefingPrint.addEventListener('click', () => handlePrintBriefing());
+elements.briefingPrint.disabled = true;
+elements.briefingLocation.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    loadDailyBriefing();
+  }
+});
 
 function syncPrinterInputs() {
   state.receipt.printer.host = elements.printerHost.value.trim();
   state.receipt.printer.port = Number(elements.printerPort.value) || 9100;
+}
+
+function previewScaleFactor() {
+  const scale = Number(elements.previewScale.value) / 100;
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
+
+function syncPreviewScale() {
+  const scale = previewScaleFactor();
+  const scalePercent = Math.round(scale * 100);
+  elements.preview.style.setProperty('--preview-scale', String(scale));
+  elements.previewScaleValue.textContent = `${scalePercent}%`;
+}
+
+function switchTab(tabName) {
+  state.activeTab = tabName === 'daily-briefing' ? 'daily-briefing' : 'designer';
+
+  elements.tabButtons.forEach((button) => {
+    const active = button.dataset.tab === state.activeTab;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+
+  elements.tabPanels.forEach((panel) => {
+    panel.hidden = panel.dataset.tabPanel !== state.activeTab;
+  });
+
+  if (state.activeTab === 'daily-briefing' && state.briefing.status === 'idle') {
+    loadDailyBriefing();
+  }
+}
+
+async function loadDailyBriefing() {
+  state.briefing = { status: 'loading', data: state.briefing.data, error: null };
+  renderDailyBriefing();
+
+  try {
+    const data = await fetchDailyBriefing();
+    state.briefing = { status: 'ready', data, error: null };
+  } catch (error) {
+    state.briefing = {
+      status: 'error',
+      data: state.briefing.data,
+      error: error.message || String(error)
+    };
+  }
+
+  renderDailyBriefing();
+}
+
+async function fetchDailyBriefing() {
+  const options = {
+    locationQuery: elements.briefingLocation.value
+  };
+
+  if (window.receiptStudio?.getDailyBriefing) {
+    return window.receiptStudio.getDailyBriefing(options);
+  }
+
+  const url = new URL('/api/daily-briefing', window.location.href);
+  url.searchParams.set('location', elements.briefingLocation.value);
+  const response = await fetch('/api/daily-briefing' + url.search);
+  if (!response.ok) {
+    throw new Error(`Daily briefing API is unavailable. Start Receipt Studio with Electron or run npm run dev. HTTP ${response.status}`);
+  }
+  return response.json();
+}
+
+async function handlePrintBriefing() {
+  const printButton = elements.briefingPrint;
+  const printStatus = elements.briefingPrintStatus;
+
+  if (state.briefing.status !== 'ready' || !state.briefing.data) {
+    printStatus.textContent = 'Load briefing first';
+    printStatus.classList.add('is-error');
+    return;
+  }
+
+  printButton.disabled = true;
+  printStatus.textContent = 'Printing...';
+  printStatus.classList.remove('is-error');
+
+  try {
+    const result = await printDailyBriefingRequest({
+      locationQuery: elements.briefingLocation.value,
+      printer: readPrinterOptions()
+    });
+    printStatus.textContent = `Sent — ${result.bytesWritten} bytes`;
+  } catch (error) {
+    printStatus.textContent = `Failed: ${error.message || String(error)}`;
+    printStatus.classList.add('is-error');
+  } finally {
+    setTimeout(() => {
+      printButton.disabled = state.briefing.status !== 'ready' || !state.briefing.data;
+    }, 3000);
+  }
+}
+
+async function printDailyBriefingRequest(options) {
+  if (window.receiptStudio?.printDailyBriefing) {
+    return window.receiptStudio.printDailyBriefing(options);
+  }
+
+  const url = new URL('/api/print-daily-briefing', window.location.href);
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options)
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(body.error || `Daily briefing print API failed. HTTP ${response.status}`);
+  }
+  return body;
 }
 
 async function handlePrint() {
@@ -118,6 +260,13 @@ function setPrintStatus(message, tone) {
   elements.printStatus.textContent = message;
   elements.printStatus.classList.toggle('is-error', tone === 'error');
   elements.printStatus.classList.toggle('is-ok', tone === 'ok');
+}
+
+function readPrinterOptions() {
+  return {
+    host: elements.printerHost.value.trim(),
+    port: Number(elements.printerPort.value) || 9100
+  };
 }
 
 function handleInspectorInput(event) {
@@ -265,7 +414,7 @@ function previewEditorFromTarget(block, target) {
 function previewEditorRect(target) {
   const paperRect = elements.preview.getBoundingClientRect();
   const targetRect = target.getBoundingClientRect();
-  const scale = Number(elements.previewScale.value) || 1;
+  const scale = previewScaleFactor();
   const left = Math.max(0, (targetRect.left - paperRect.left) / scale);
   const top = Math.max(0, (targetRect.top - paperRect.top) / scale);
   const paperWidth = paperRect.width / scale;
@@ -362,6 +511,102 @@ function renderBlockList() {
 
 function renderPreview(options = {}) {
   renderPreviewWithOptions(options);
+}
+
+function renderDailyBriefing() {
+  const { status, data, error } = state.briefing;
+
+  elements.briefingRefresh.disabled = status === 'loading';
+  elements.briefingPrint.disabled = status !== 'ready' || !data;
+  elements.briefingStatus.textContent = briefingStatusText(status, data, error);
+  elements.briefingStatus.classList.toggle('is-error', status === 'error');
+
+  if (!data) {
+    elements.briefingWeather.innerHTML = `
+      <span class="toolbar-label">Open-Meteo</span>
+      <p class="briefing-empty">${status === 'loading' ? 'Loading forecast...' : 'Forecast loads when the tab opens.'}</p>
+    `;
+    elements.briefingHeadlines.innerHTML = '';
+    elements.briefingUpdated.textContent = 'Not loaded';
+    return;
+  }
+
+  elements.briefingWeather.innerHTML = renderWeatherCard(data.weather);
+  elements.briefingHeadlines.innerHTML = data.headlines.length
+    ? data.headlines.map(renderHeadline).join('')
+    : '<li class="briefing-empty-item">No Reuters headlines were returned.</li>';
+  elements.briefingUpdated.textContent = `Updated ${formatBriefingTime(data.generatedAt)}`;
+  elements.briefingPrintStatus.textContent = '';
+  elements.briefingPrintStatus.classList.remove('is-error');
+}
+
+function briefingStatusText(status, data, error) {
+  if (status === 'loading') return data ? 'Refreshing briefing...' : 'Loading briefing...';
+  if (status === 'error') return error || 'Briefing failed to load.';
+  if (status === 'ready') return 'Briefing ready.';
+  return 'Open Daily Briefing to load.';
+}
+
+function renderWeatherCard(weather) {
+  if (!weather) {
+    return `
+      <span class="toolbar-label">Open-Meteo</span>
+      <p class="briefing-empty">Forecast is unavailable.</p>
+    `;
+  }
+
+  return `
+    <div class="briefing-card-heading">
+      <span class="toolbar-label">Open-Meteo</span>
+      <span class="briefing-updated">${escapeHtml(weather.date || 'Today')}</span>
+    </div>
+    <div class="weather-hero">
+      <strong>${escapeHtml(weather.currentTemperature)}</strong>
+      <span>${escapeHtml(weather.condition)}</span>
+    </div>
+    <dl class="weather-grid">
+      ${weatherMetric('Feels like', weather.feelsLike)}
+      ${weatherMetric('High', weather.high)}
+      ${weatherMetric('Low', weather.low)}
+      ${weatherMetric('Rain', weather.precipitation)}
+      ${weatherMetric('Rain chance', weather.precipitationProbability)}
+      ${weatherMetric('Wind', weather.wind)}
+      ${weatherMetric('Gusts', weather.gusts)}
+      ${weatherMetric('Sunrise', weather.sunrise)}
+      ${weatherMetric('Sunset', weather.sunset)}
+    </dl>
+    <p class="briefing-source">${escapeHtml(weather.location)} - observed ${escapeHtml(formatBriefingTime(weather.observedAt))}</p>
+  `;
+}
+
+function weatherMetric(label, value) {
+  return `
+    <div>
+      <dt>${escapeHtml(label)}</dt>
+      <dd>${escapeHtml(value || 'n/a')}</dd>
+    </div>
+  `;
+}
+
+function renderHeadline(headline) {
+  return `
+    <li class="briefing-headline">
+      <a href="${escapeHtml(headline.url)}" target="_blank" rel="noreferrer">${escapeHtml(headline.title)}</a>
+      <span>${escapeHtml(headline.source)}${headline.publishedAt ? ` - ${escapeHtml(formatBriefingTime(headline.publishedAt))}` : ''}</span>
+    </li>
+  `;
+}
+
+function formatBriefingTime(value) {
+  if (!value) return 'n/a';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value).replace('T', ' ');
+  return date.toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
 }
 
 function renderPreviewWithOptions(options = {}) {
@@ -562,4 +807,6 @@ function escapeHtml(value) {
     .replaceAll("'", '&#039;');
 }
 
+syncPreviewScale();
 render();
+renderDailyBriefing();
