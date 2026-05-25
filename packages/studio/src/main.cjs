@@ -24,6 +24,16 @@ ipcMain.handle('receipt:print', async (_event, receipt) => {
   return sendReceiptToPrinter(receipt);
 });
 
+ipcMain.handle('briefing:get', async (_event, options = {}) => {
+  const { getDailyBriefing } = await import('./daily-briefing.js');
+  return getDailyBriefing(options);
+});
+
+ipcMain.handle('briefing:print', async (_event, options = {}) => {
+  const { printDailyBriefing } = await import('./briefing-printer.js');
+  return printDailyBriefing(options);
+});
+
 app.whenReady().then(() => {
   createWindow();
 

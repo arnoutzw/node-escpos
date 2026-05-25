@@ -14,6 +14,10 @@
           <p class="eyebrow">ESC/POS</p>
           <h1>Receipt Studio</h1>
         </div>
+        <nav class="tab-strip" aria-label="Workspace tabs">
+          <button type="button" class="tab-command is-active" data-tab="designer" aria-selected="true">Receipt Designer</button>
+          <button type="button" class="tab-command" data-tab="daily-briefing" aria-selected="false">Daily Briefing</button>
+        </nav>
         <div class="printer-strip" aria-label="Printer target">
           <label>
             <span>IP</span>
@@ -28,7 +32,7 @@
         </div>
       </header>
 
-      <main class="workspace">
+      <main id="designer-panel" class="workspace tab-panel" data-tab-panel="designer">
         <aside class="tool-rail" aria-label="Receipt blocks">
           <div class="tool-section">
             <h2>Add</h2>
@@ -56,9 +60,12 @@
               <span class="toolbar-label">Paper</span>
               <strong>80mm POS roll</strong>
             </div>
-            <label>
-              <span>Scale</span>
-              <input id="preview-scale" type="range" min="0.75" max="1.35" value="1" step="0.05">
+            <label class="scale-field">
+              <span class="scale-control-heading">
+                <span>Scale</span>
+                <output id="preview-scale-value" for="preview-scale">100%</output>
+              </span>
+              <input id="preview-scale" type="range" min="75" max="135" value="100" step="5">
             </label>
           </div>
           <div class="receipt-stage">
@@ -74,6 +81,40 @@
           <form id="inspector-form" class="inspector-form"></form>
         </aside>
       </main>
+
+      <section id="daily-briefing-panel" class="briefing-workspace tab-panel" data-tab-panel="daily-briefing" aria-label="Daily briefing" hidden>
+        <header class="briefing-header">
+          <div>
+            <span class="toolbar-label">Daily Briefing</span>
+            <h2>Reuters headlines and today's Open-Meteo forecast</h2>
+          </div>
+          <div class="briefing-actions">
+            <label class="briefing-location-field">
+              <span>Weather location</span>
+              <input id="briefing-location" type="text" value="Amsterdam" autocomplete="off">
+            </label>
+            <button id="briefing-refresh" type="button" class="secondary-command">Refresh</button>
+            <button id="briefing-print" type="button" class="secondary-command">Print</button>
+            <output id="briefing-status" class="briefing-status" aria-live="polite">Open Daily Briefing to load.</output>
+            <output id="briefing-print-status" class="briefing-status" aria-live="polite"></output>
+          </div>
+        </header>
+
+        <div class="briefing-grid">
+          <article id="briefing-weather" class="briefing-card briefing-weather-card" aria-label="Open-Meteo forecast">
+            <span class="toolbar-label">Open-Meteo</span>
+            <p class="briefing-empty">Forecast loads when the tab opens.</p>
+          </article>
+
+          <article class="briefing-card briefing-news-card" aria-label="Reuters headlines">
+            <div class="briefing-card-heading">
+              <span class="toolbar-label">Reuters</span>
+              <span id="briefing-updated" class="briefing-updated">Not loaded</span>
+            </div>
+            <ol id="briefing-headlines" class="briefing-headlines"></ol>
+          </article>
+        </div>
+      </section>
     </div>
 
     <script type="module" src="./renderer.js"></script>
